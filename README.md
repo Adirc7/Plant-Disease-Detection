@@ -357,7 +357,7 @@ final learning rate; the other values are the training notebook's settings.
 
 | Check | Result |
 |---|---|
-| 15 sample photos (one per class, from PlantVillage) | 15 / 15 correct, all with ≥ 99 % confidence |
+| 15 sample photos (one per class, from PlantVillage) | 15 / 15 correct (confidence 92–100 %; 13 of them ≥ 99.7 %) |
 | Original Keras model vs TensorFlow Lite version (17 photos) | same top answer on 17 / 17, probabilities differ by at most 0.013 |
 | Test-set accuracy | printed at the end of the Colab training run; this kind of model usually reaches 95–99 % on PlantVillage test photos, and much less on real field photos |
 
