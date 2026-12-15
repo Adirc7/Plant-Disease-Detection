@@ -31,7 +31,7 @@ It is a small software-engineering project with three clearly separated parts:
 ## How it works — the big picture
 
 ```mermaid
-flowchart LR
+flowchart TB
     U(["👤 User"]) --> FE
 
     subgraph Browser["User's browser"]
