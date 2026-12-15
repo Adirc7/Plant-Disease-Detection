@@ -13,10 +13,10 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Uploa
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config
+from . import aws_auth, config
 from .model_service import ModelService, PredictionResult
 from .preprocessing import InvalidImageError
-from .repository import MongoRepository, NullRepository, PredictionRepository
+from .repository import DynamoRepository, MongoRepository, NullRepository, PredictionRepository
 from .schemas import (ClassesResponse, ClassItem, FeedbackRequest, FeedbackResponse, HealthResponse,
                       HistoryResponse, PredictResponse, StatsResponse)
 
@@ -40,14 +40,27 @@ def get_model_service() -> ModelService:
 
 @lru_cache(maxsize=1)
 def get_repository() -> PredictionRepository:
-    if not config.MONGODB_URI:
-        log.info("MONGODB_URI not set: history and feedback are disabled")
-        return NullRepository()
+    """Pick the database from environment variables: MongoDB, else DynamoDB, else none."""
     try:
-        return MongoRepository(config.MONGODB_URI, config.MONGODB_DB, config.MONGODB_COLLECTION)
-    except Exception as exc:  # bad URI etc. -> keep the app usable
-        log.error("Could not create MongoDB client: %s", exc)
+        if config.MONGODB_URI:
+            return MongoRepository(config.MONGODB_URI, config.MONGODB_DB, config.MONGODB_COLLECTION)
+        if config.DYNAMODB_TABLE:
+            session = aws_auth.make_session(config.DYNAMODB_REGION, config.AWS_ROLE_ARN)
+            log.info("Using DynamoDB table %s in %s (%s credentials)", config.DYNAMODB_TABLE,
+                     config.DYNAMODB_REGION, "Vercel OIDC role" if config.AWS_ROLE_ARN else "default AWS")
+            return DynamoRepository(config.DYNAMODB_TABLE, config.DYNAMODB_REGION, session=session)
+    except Exception as exc:  # bad settings -> keep the app usable without history
+        log.error("Could not set up the database: %s", exc)
         return NullRepository()
+    log.info("No database configured (MONGODB_URI / DYNAMODB_TABLE): history and feedback are disabled")
+    return NullRepository()
+
+
+@app.middleware("http")
+async def capture_vercel_oidc_token(request: Request, call_next):
+    """Vercel sends a short-lived OIDC token with each request; DynamoDB access exchanges it for AWS credentials."""
+    aws_auth.remember_token(request.headers.get("x-vercel-oidc-token"))
+    return await call_next(request)
 
 
 @app.exception_handler(Exception)
@@ -67,7 +80,8 @@ def index():
 def health(model: ModelService = Depends(get_model_service),
            repo: PredictionRepository = Depends(get_repository)):
     return HealthResponse(status="ok", model_loaded=True, model_version=model.model_version,
-                          num_classes=len(model.class_names), database=repo.status())
+                          num_classes=len(model.class_names), database=repo.status(),
+                          database_backend=getattr(repo, "backend", "none"))
 
 
 @app.get("/api/classes", response_model=ClassesResponse, tags=["model"])

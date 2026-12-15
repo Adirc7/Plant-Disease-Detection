@@ -43,3 +43,10 @@ LOW_CONFIDENCE = float(os.getenv("LOW_CONFIDENCE", "0.70"))
 MONGODB_URI = os.getenv("MONGODB_URI", "").strip() or None
 MONGODB_DB = os.getenv("MONGODB_DB", "plant_disease").strip() or "plant_disease"
 MONGODB_COLLECTION = "predictions"
+
+# Amazon DynamoDB (alternative to MongoDB; used when DYNAMODB_TABLE is set and MONGODB_URI is not)
+DYNAMODB_TABLE = os.getenv("DYNAMODB_TABLE", "").strip() or None
+# Own variable on purpose: Vercel sets AWS_REGION itself to wherever the function runs.
+DYNAMODB_REGION = os.getenv("DYNAMODB_REGION", "").strip() or "us-east-1"
+# IAM role that Vercel's OIDC token may assume (keyless access). Empty = normal boto3 credentials (local use).
+AWS_ROLE_ARN = os.getenv("AWS_ROLE_ARN", "").strip() or None

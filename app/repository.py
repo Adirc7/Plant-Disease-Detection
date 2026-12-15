@@ -1,9 +1,11 @@
 """Storage for prediction history and user feedback (Repository pattern).
 
 - MongoRepository     : MongoDB Atlas (used when MONGODB_URI is set)
+- DynamoRepository    : Amazon DynamoDB (used when DYNAMODB_TABLE is set)
 - NullRepository      : no database; the app still predicts, history is disabled
 - InMemoryRepository  : used by the automated tests
 
+All four have the same methods, so the API code never knows which database is behind it.
 Uploaded images are never stored - only the prediction metadata.
 """
 from __future__ import annotations
@@ -12,6 +14,7 @@ import datetime as dt
 import logging
 import uuid
 from collections import Counter
+from decimal import Decimal
 from typing import Any, Protocol
 
 log = logging.getLogger(__name__)
@@ -22,6 +25,7 @@ HISTORY_FIELDS = ("created_at", "verdict", "verdict_confidence", "label", "displ
 
 class PredictionRepository(Protocol):
     enabled: bool
+    backend: str
 
     def save(self, record: dict[str, Any]) -> str | None: ...
     def recent(self, limit: int) -> list[dict[str, Any]]: ...
@@ -59,6 +63,7 @@ def _stats_dict(total, healthy, diseased, top_labels, fb_total, fb_correct) -> d
 
 class NullRepository:
     enabled = False
+    backend = "none"
 
     def save(self, record):
         return None
@@ -78,6 +83,7 @@ class NullRepository:
 
 class InMemoryRepository:
     enabled = True
+    backend = "memory"
 
     def __init__(self):
         self.records: list[dict[str, Any]] = []
@@ -107,6 +113,7 @@ class InMemoryRepository:
 
 class MongoRepository:
     enabled = True
+    backend = "mongodb"
 
     def __init__(self, uri: str, db_name: str, collection: str = "predictions"):
         from pymongo import MongoClient
@@ -162,4 +169,110 @@ class MongoRepository:
             return "connected"
         except Exception as exc:  # pragma: no cover - depends on network
             log.warning("MongoDB ping failed: %s", exc)
+            return "error"
+
+
+# ---------------------------------------------------------------- Amazon DynamoDB
+def _to_dynamo(value: Any) -> Any:
+    """DynamoDB stores numbers as Decimal and has no date type: convert floats and datetimes, drop None."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        return Decimal(str(value))
+    if isinstance(value, dt.datetime):
+        return value.astimezone(dt.timezone.utc).isoformat(timespec="microseconds")
+    if isinstance(value, dict):
+        return {k: _to_dynamo(v) for k, v in value.items() if v is not None}
+    if isinstance(value, (list, tuple)):
+        return [_to_dynamo(v) for v in value]
+    return value
+
+
+def _from_dynamo(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() and value.as_tuple().exponent >= 0 else float(value)
+    if isinstance(value, dict):
+        return {k: _from_dynamo(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_from_dynamo(v) for v in value]
+    return value
+
+
+class DynamoRepository:
+    """Table design (single table, on-demand capacity):
+
+    - partition key `id` (string)                        -> get / update one prediction
+    - global secondary index `by_created_at`:
+      partition key `gsi_pk` (always "PRED"), sort key `created_at` (ISO-8601 UTC string)
+                                                         -> newest predictions first
+    Statistics use a Scan of three small attributes: fine for a student project with thousands of rows;
+    at large scale you would keep running counters instead.
+    """
+
+    enabled = True
+    backend = "dynamodb"
+    INDEX = "by_created_at"
+    GSI_PK = "PRED"
+
+    def __init__(self, table_name: str, region: str, session=None):
+        import boto3
+        from botocore.config import Config
+
+        session = session or boto3.Session(region_name=region)
+        cfg = Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2, "mode": "standard"})
+        self._table = session.resource("dynamodb", region_name=region, config=cfg).Table(table_name)
+        self.table_name = table_name
+
+    def save(self, record):
+        pid = uuid.uuid4().hex
+        item = _to_dynamo(dict(record, id=pid, gsi_pk=self.GSI_PK))
+        self._table.put_item(Item=item)
+        return pid
+
+    def recent(self, limit):
+        from boto3.dynamodb.conditions import Key
+
+        res = self._table.query(IndexName=self.INDEX, KeyConditionExpression=Key("gsi_pk").eq(self.GSI_PK),
+                                ScanIndexForward=False, Limit=limit)
+        items = [_from_dynamo(i) for i in res.get("Items", [])]
+        return [{"id": i["id"], **{k: i.get(k) for k in HISTORY_FIELDS}} for i in items]
+
+    def add_feedback(self, prediction_id, correct, actual_label):
+        from botocore.exceptions import ClientError
+
+        if not prediction_id or len(prediction_id) > 64:
+            return False
+        try:
+            self._table.update_item(
+                Key={"id": prediction_id},
+                UpdateExpression="SET #fb = :fb",
+                ConditionExpression="attribute_exists(#id)",
+                ExpressionAttributeNames={"#fb": "feedback", "#id": "id"},
+                ExpressionAttributeValues={":fb": _to_dynamo(_feedback_doc(correct, actual_label))},
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
+
+    def stats(self):
+        records, kwargs = [], {
+            "ProjectionExpression": "#v, #d, #fb",
+            "ExpressionAttributeNames": {"#v": "verdict", "#d": "display_name", "#fb": "feedback"},
+        }
+        while True:
+            res = self._table.scan(**kwargs)
+            records += [_from_dynamo(i) for i in res.get("Items", [])]
+            if "LastEvaluatedKey" not in res:
+                break
+            kwargs["ExclusiveStartKey"] = res["LastEvaluatedKey"]
+        return _stats_from(records)
+
+    def status(self):
+        try:
+            self._table.meta.client.describe_table(TableName=self.table_name)
+            return "connected"
+        except Exception as exc:  # credentials, permissions or network problem
+            log.warning("DynamoDB check failed: %s", exc)
             return "error"

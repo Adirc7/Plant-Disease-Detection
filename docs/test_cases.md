@@ -1,6 +1,6 @@
 # Test Cases — Leaf Disease Check
 
-Automated tests: `.venv\Scripts\python -m pytest -q` (98 tests + 1 optional Atlas test).
+Automated tests: `.venv\Scripts\python -m pytest -q` (108 tests + 1 optional Atlas test).
 
 ## Automated
 | ID | Requirement | Case | Input | Expected | Automated test |
@@ -26,6 +26,9 @@ Automated tests: `.venv\Scripts\python -m pytest -q` (98 tests + 1 optional Atla
 | TC-19 | NFR-3 | No database configured | NullRepository | history disabled, feedback 503, health "disabled" | `test_without_database_history_is_disabled` |
 | TC-20 | FR-11 | Health & classes endpoints | — | 200, 15 classes, 3 crops | `test_health`, `test_classes` |
 | TC-21 | FR-9 | Real Atlas round trip (optional) | MONGODB_URI set | save, history, feedback, stats work | `test_mongo_integration.py` |
+| TC-22 | FR-9/10 | DynamoDB storage (simulated AWS, moto) | save 3, feedback, stats | newest-first history, feedback stored, totals correct | `test_dynamo_repository.py` |
+| TC-23 | FR-9 | Full API flow on DynamoDB | predict → feedback → history → stats → health | saved, 👎 stored, `database_backend: dynamodb` | `test_full_api_flow_with_dynamodb` |
+| TC-24 | NFR-4 | Keyless AWS credentials | Vercel OIDC token (stubbed STS) | temporary role credentials; clear error without token | `test_oidc_token_is_exchanged_for_role_credentials`, `test_missing_oidc_token_gives_clear_error` |
 
 ## Manual UI checks (local and on Vercel)
 | ID | Steps | Expected |

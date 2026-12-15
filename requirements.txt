@@ -5,3 +5,4 @@ ai-edge-litert==2.4.1
 numpy>=2.0
 pillow>=11.0
 pymongo>=4.10
+boto3>=1.35

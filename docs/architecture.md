@@ -22,7 +22,7 @@ flowchart LR
 | Presentation | `public/index.html`, `style.css`, `app.js` | Upload, client-side resize (≤512 px), result display, feedback, history |
 | API | `app/main.py`, `app/schemas.py` | HTTP routes, input validation, error mapping, OpenAPI docs |
 | Domain | `app/model_service.py`, `app/disease_info.py`, `app/preprocessing.py` | Image → tensor, TFLite inference, Healthy/Diseased verdict, disease information |
-| Data | `app/repository.py` | `MongoRepository` (Atlas), `NullRepository` (no DB), `InMemoryRepository` (tests) |
+| Data | `app/repository.py`, `app/aws_auth.py` | `MongoRepository` (Atlas), `DynamoRepository` (AWS, keyless OIDC credentials), `NullRepository` (no DB), `InMemoryRepository` (tests) |
 | Config | `app/config.py` | Paths, limits, environment variables |
 
 Design choices:
@@ -85,6 +85,17 @@ confidence < 0.70 the page shows a "Not sure — plant may not be supported" war
 | `feedback` | null or `{correct, actual_label, at}` | `{correct: true, actual_label: null, at: …}` |
 
 Index: `created_at` descending (recent-history query).
+
+## 4b. Data model (DynamoDB alternative, table `plant-disease-predictions`)
+Same fields as above, stored as one item per prediction. Numbers are stored as DynamoDB numbers, dates as ISO-8601 UTC strings.
+
+| Key | Attribute(s) | Used for |
+|---|---|---|
+| Partition key | `id` (random hex) | save, feedback update |
+| Index `by_created_at` | `gsi_pk` = "PRED" + sort key `created_at` | recent history, newest first |
+| — | Scan of `verdict`, `display_name`, `feedback` | statistics (fine at student scale; use counters at large scale) |
+
+Database selection (`get_repository`): `MONGODB_URI` set → MongoDB; else `DYNAMODB_TABLE` set → DynamoDB; else none.
 
 ## 5. Deployment view
 | Environment | Frontend | Backend | Database |

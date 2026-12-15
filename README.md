@@ -3,7 +3,8 @@
 Upload a photo of a plant leaf and find out if it is **healthy or diseased**, which disease it most likely has,
 how confident the model is, and what you can do about it. Built as a small software-engineering project:
 a MobileNetV2 image classifier (trained in Google Colab) served by a FastAPI backend, a plain HTML/CSS/JS
-web page, MongoDB Atlas for prediction history and feedback, deployed on Vercel.
+web page, MongoDB Atlas **or Amazon DynamoDB** for prediction history and feedback, deployed on Vercel
+(DynamoDB is reached without any stored AWS keys, using Vercel OIDC → IAM role).
 
 > Educational tool — not professional agricultural advice.
 
@@ -40,7 +41,8 @@ Run the tests:
 ```
 
 ## Deploy
-See **[docs/deployment.md](docs/deployment.md)** — MongoDB Atlas (free M0) + Vercel (`npx vercel --prod`).
+See **[docs/deployment.md](docs/deployment.md)** — Vercel (import the GitHub repo) + either MongoDB Atlas (free M0)
+or Amazon DynamoDB (section E: one setup script for AWS CloudShell, keyless access).
 
 ## Project structure
 ```
@@ -49,11 +51,13 @@ app/                    FastAPI backend
   model_service.py      loads the TFLite model, runs predictions, Healthy/Diseased verdict
   preprocessing.py      image bytes → 224×224 RGB tensor (rotation fix, transparency → white)
   disease_info.py       names, causes, descriptions, tips for all 38 PlantVillage classes
-  repository.py         MongoDB / no-database / in-memory storage (Repository pattern)
+  repository.py         MongoDB / DynamoDB / no-database / in-memory storage (Repository pattern)
+  aws_auth.py           keyless AWS credentials: Vercel OIDC token -> IAM role (STS)
   schemas.py, config.py response models, settings
 public/                 web page (index.html, style.css, app.js) + samples/
 model/                  plant_disease.tflite, class_names.json, model_info.json  ← swappable model bundle
 scripts/convert_to_tflite.py   .keras → .tflite conversion with an agreement check
+scripts/aws_setup_dynamodb.sh  one-time AWS setup (DynamoDB table + Vercel OIDC role), run in CloudShell
 training/               Colab notebook for the 38-class model
 tests/                  pytest suite (API, model, disease info, optional Atlas test)
 docs/                   requirements, architecture (diagrams), test cases, deployment guide

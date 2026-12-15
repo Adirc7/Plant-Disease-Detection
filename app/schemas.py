@@ -51,6 +51,7 @@ class HealthResponse(BaseModel):
     model_version: str
     num_classes: int
     database: Literal["connected", "disabled", "error"]
+    database_backend: str = Field(default="none", description="mongodb, dynamodb or none")
 
 
 class ClassItem(BaseModel):
