@@ -113,17 +113,25 @@ async function analyze() {
   }
 }
 
+const ICONS = {
+  healthy: '<svg viewBox="0 0 24 24"><path d="M4.5 12.5 9.5 17.5 19.5 6.5"/></svg>',
+  diseased: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.6v.1"/></svg>',
+  not_leaf: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.8 5.8 18.2 18.2"/></svg>',
+};
 const VERDICTS = {
-  healthy: { icon: "✅", text: "Healthy" },
-  diseased: { icon: "⚠️", text: "Diseased" },
-  not_leaf: { icon: "🚫", text: "Not a leaf photo" },
+  healthy: { icon: ICONS.healthy, text: "Healthy" },
+  diseased: { icon: ICONS.diseased, text: "Diseased" },
+  not_leaf: { icon: ICONS.not_leaf, text: "Not a leaf photo" },
 };
 
 function renderResult(d) {
   const status = d.verdict.status;
-  const v = VERDICTS[status] || { icon: "❔", text: status };
-  $("verdict").className = `verdict ${status}`;
-  $("verdict-icon").textContent = v.icon;
+  const v = VERDICTS[status] || { icon: "", text: status };
+  const tag = $("verdict");
+  tag.className = `tag ${status}`;
+  void tag.offsetWidth;            // restart the "tag swings in" animation for every new result
+  tag.classList.add("swing");
+  $("verdict-icon").innerHTML = v.icon;
   $("verdict-text").textContent = v.text;
   const conf = d.verdict.confidence;  // null when the leaf-photo check stopped the image before the model
   $("verdict-conf").hidden = conf == null;
@@ -144,7 +152,7 @@ function renderResult(d) {
     $("not-leaf-crops").textContent = cropList;
     state.predictionId = null;
     $("meta").textContent = d.not_leaf.code === "model"
-      ? `Model ${d.model_version} · analysed in ${d.inference_ms} ms`
+      ? `Model ${d.model_version}, analysed in ${d.inference_ms} ms`
       : "Stopped by the quick leaf-photo check, so the disease model was not run.";
     showResultPanel();
     return;
@@ -171,14 +179,14 @@ function renderResult(d) {
   els.feedbackMsg.hidden = true;
   els.feedback.querySelectorAll("button[data-correct]").forEach((b) => { b.disabled = false; b.classList.remove("selected"); });
 
-  $("meta").textContent = `Model ${d.model_version} · analysed in ${d.inference_ms} ms`;
+  $("meta").textContent = `Model ${d.model_version}, analysed in ${d.inference_ms} ms`;
   showResultPanel();
 }
 
 function showResultPanel() {
   showPanel("result");
   // On phones the result card is below the upload card: bring it into view.
-  if (window.matchMedia("(max-width: 820px)").matches) {
+  if (window.matchMedia("(max-width: 860px)").matches) {
     $("result-title").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
