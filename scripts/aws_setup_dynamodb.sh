@@ -9,7 +9,7 @@
 #   3. IAM role that ONLY this Vercel project (production + preview) can use, allowed ONLY on this one table
 set -euo pipefail
 
-REGION="${REGION:-us-east-1}"                              # close to Vercel's default function region (Washington, D.C.)
+REGION="${REGION:-ap-southeast-2}"                         # Sydney: allowed by this AWS account; Vercel runs in syd1 (vercel.json)
 TABLE="${TABLE:-plant-disease-predictions}"
 TEAM="${TEAM:-adithya-bandaras-projects-a0f7f30e}"         # Vercel team slug (from the Vercel URL)
 PROJECT="${PROJECT:-plant-disease-detection}"               # Vercel project name

@@ -77,7 +77,10 @@ sequenceDiagram
     V->>D: PutItem / Query / UpdateItem / Scan
 ```
 
-1. 👤 Sign in to the AWS console, open **CloudShell** (terminal icon, top bar), region **us-east-1**.
+1. 👤 Sign in to the AWS console and open **CloudShell** (`>_` icon in the top bar). The script creates everything in
+   **ap-southeast-2 (Sydney)**: this account's organization policy blocks DynamoDB in other regions (e.g. us-east-1
+   fails with *explicit deny in a service control policy*). `vercel.json` (`"regions": ["syd1"]`) runs the Vercel
+   function in Sydney too, so the app and its database are close together.
 2. Run the setup script from this repository (creates the table, the Vercel identity provider and the role; safe to re-run):
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/Adirc7/Plant-Disease-Detection/main/scripts/aws_setup_dynamodb.sh
@@ -89,7 +92,7 @@ sequenceDiagram
 
 | Resource | Name | Notes |
 |---|---|---|
-| DynamoDB table | `plant-disease-predictions` | on-demand billing; key `id`; index `by_created_at` (`gsi_pk` + `created_at`) for newest-first history |
+| DynamoDB table | `plant-disease-predictions` (ap-southeast-2) | on-demand billing; key `id`; index `by_created_at` (`gsi_pk` + `created_at`) for newest-first history |
 | IAM OIDC provider | `oidc.vercel.com/<team-slug>` | audience `https://vercel.com/<team-slug>` |
 | IAM role | `plant-disease-vercel` | trust: only this Vercel project, production + preview; permissions: only this table |
 
