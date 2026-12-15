@@ -1,0 +1,13 @@
+{
+  "model_version": "mobilenetv2-15cls-20261215",
+  "source": "plant_disease_model.keras",
+  "keras_version": "3.16.0",
+  "tensorflow_version": "2.22.0",
+  "weights": "float16",
+  "size_mb": 4.56,
+  "num_classes": 15,
+  "input": "float32 [1,224,224,3], RGB 0-255",
+  "keras_tflite_top1_agreement": 1.0,
+  "max_probability_diff": 0.01344,
+  "converted_at": "2026-12-15T09:48:18+00:00"
+}

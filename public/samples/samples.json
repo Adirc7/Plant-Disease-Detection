@@ -1,0 +1,77 @@
+[
+  {
+    "file": "pepper-bell-bacterial-spot.jpg",
+    "label": "Pepper__bell___Bacterial_spot",
+    "source": "raw/color/Pepper,_bell___Bacterial_spot/7b3f55a2-eeeb-4a88-98dd-f065ea4a777f___JR_B.Spot 3212.JPG"
+  },
+  {
+    "file": "pepper-bell-healthy.jpg",
+    "label": "Pepper__bell___healthy",
+    "source": "raw/color/Pepper,_bell___healthy/5b6539ac-0d6d-401b-a862-fd47305b3fa3___JR_HL 8229.JPG"
+  },
+  {
+    "file": "potato-early-blight.jpg",
+    "label": "Potato___Early_blight",
+    "source": "raw/color/Potato___Early_blight/8493b49f-1b73-4d5c-b6f9-ae9a41091643___RS_Early.B 6720.JPG"
+  },
+  {
+    "file": "potato-late-blight.jpg",
+    "label": "Potato___Late_blight",
+    "source": "raw/color/Potato___Late_blight/83f821e6-0924-4bbe-8977-0e11c220aed0___RS_LB 5011.JPG"
+  },
+  {
+    "file": "potato-healthy.jpg",
+    "label": "Potato___healthy",
+    "source": "raw/color/Potato___healthy/799b10e8-ba67-4e08-9abe-748789572ad1___RS_HL 1881.JPG"
+  },
+  {
+    "file": "tomato-bacterial-spot.jpg",
+    "label": "Tomato_Bacterial_spot",
+    "source": "raw/color/Tomato___Bacterial_spot/409570ee-0708-46a7-a65b-592a682cf3cc___GCREC_Bact.Sp 2986.JPG"
+  },
+  {
+    "file": "tomato-early-blight.jpg",
+    "label": "Tomato_Early_blight",
+    "source": "raw/color/Tomato___Early_blight/7b377a4c-886c-46c5-8a57-a636cc47c9a8___RS_Erly.B 6475.JPG"
+  },
+  {
+    "file": "tomato-late-blight.jpg",
+    "label": "Tomato_Late_blight",
+    "source": "raw/color/Tomato___Late_blight/42925d12-5478-4773-acdd-88b8361f8bb9___RS_Late.B 5458.JPG"
+  },
+  {
+    "file": "tomato-leaf-mold.jpg",
+    "label": "Tomato_Leaf_Mold",
+    "source": "raw/color/Tomato___Leaf_Mold/88e7f3bd-69e4-48b1-a6c4-10e5bded113a___Crnl_L.Mold 6514.JPG"
+  },
+  {
+    "file": "tomato-septoria-leaf-spot.jpg",
+    "label": "Tomato_Septoria_leaf_spot",
+    "source": "raw/color/Tomato___Septoria_leaf_spot/4f35adfa-03b3-4562-b970-19548dda84d1___Matt.S_CG 2457.JPG"
+  },
+  {
+    "file": "tomato-spider-mites-two-spotted-spider-mite.jpg",
+    "label": "Tomato_Spider_mites_Two_spotted_spider_mite",
+    "source": "raw/color/Tomato___Spider_mites Two-spotted_spider_mite/4d142800-be82-4dfb-a550-6fa08fb19984___Com.G_SpM_FL 1306.JPG"
+  },
+  {
+    "file": "tomato-target-spot.jpg",
+    "label": "Tomato__Target_Spot",
+    "source": "raw/color/Tomato___Target_Spot/63816259-0857-4977-82f0-5d400bb7a7c3___Com.G_TgS_FL 8215.JPG"
+  },
+  {
+    "file": "tomato-tomato-yellow-leaf-curl-virus.jpg",
+    "label": "Tomato__Tomato_YellowLeaf__Curl_Virus",
+    "source": "raw/color/Tomato___Tomato_Yellow_Leaf_Curl_Virus/1805c888-a04f-43cd-98ce-dd06024e0365___UF.GRC_YLCV_Lab 03106.JPG"
+  },
+  {
+    "file": "tomato-tomato-mosaic-virus.jpg",
+    "label": "Tomato__Tomato_mosaic_virus",
+    "source": "raw/color/Tomato___Tomato_mosaic_virus/79894594-feb4-46ca-830c-5f1cf5b11063___PSU_CG 2063.JPG"
+  },
+  {
+    "file": "tomato-healthy.jpg",
+    "label": "Tomato_healthy",
+    "source": "raw/color/Tomato___healthy/4e67dd9d-8a92-4b30-bb08-2e30d34acde7___RS_HL 0245.JPG"
+  }
+]

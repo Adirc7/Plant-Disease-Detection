@@ -1,0 +1,20 @@
+# Python
+.venv/
+.venv-tf/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local caches
+.uv-cache/
+.npm-cache/
+
+# Secrets - never commit
+.env
+kaggle.json
+
+# Vercel
+.vercel/
+
+# Local tool settings
+.claude/

@@ -1,0 +1,93 @@
+# Architecture — Leaf Disease Check
+
+## 1. Components
+```mermaid
+flowchart LR
+    U[User's browser] -- "HTML / CSS / JS, sample photos" --> CDN[Vercel CDN<br/>public/]
+    U -- "POST /api/predict (resized JPEG)<br/>GET /api/history, /api/stats<br/>POST /api/predictions/{id}/feedback" --> F
+
+    subgraph F[Vercel Python Function — FastAPI app/main.py]
+        API[API layer<br/>routes, validation, errors] --> MS[ModelService<br/>app/model_service.py]
+        API --> REPO[Repository<br/>app/repository.py]
+        MS --> PRE[Preprocessing<br/>app/preprocessing.py]
+        MS --> INFO[Disease info<br/>app/disease_info.py]
+        MS --> TFL[(model/plant_disease.tflite<br/>+ class_names.json)]
+    end
+
+    REPO -- "pymongo (MONGODB_URI)" --> DB[(MongoDB Atlas<br/>collection: predictions)]
+```
+
+| Layer | File | Responsibility |
+|---|---|---|
+| Presentation | `public/index.html`, `style.css`, `app.js` | Upload, client-side resize (≤512 px), result display, feedback, history |
+| API | `app/main.py`, `app/schemas.py` | HTTP routes, input validation, error mapping, OpenAPI docs |
+| Domain | `app/model_service.py`, `app/disease_info.py`, `app/preprocessing.py` | Image → tensor, TFLite inference, Healthy/Diseased verdict, disease information |
+| Data | `app/repository.py` | `MongoRepository` (Atlas), `NullRepository` (no DB), `InMemoryRepository` (tests) |
+| Config | `app/config.py` | Paths, limits, environment variables |
+
+Design choices:
+- **TensorFlow Lite + LiteRT** instead of full TensorFlow: the full library (>1 GB) does not fit Vercel's
+  500 MB function limit; the converted model is 4.6 MB and agrees 100% with the original Keras model on test images.
+- **Repository pattern + dependency injection** (`Depends(get_repository)`): the database can be swapped
+  or disabled, and tests run without a real database.
+- **Model as a swappable bundle**: class names come from `model/class_names.json` and disease info is matched by
+  normalised label, so a retrained model (e.g. 38 classes) works without code changes.
+
+## 2. Sequence: one prediction
+```mermaid
+sequenceDiagram
+    actor User
+    participant Page as Web page (app.js)
+    participant API as FastAPI /api/predict
+    participant MS as ModelService
+    participant DB as MongoDB Atlas
+
+    User->>Page: choose / drop photo
+    Page->>Page: resize to max 512 px JPEG (canvas)
+    User->>Page: click "Analyze leaf"
+    Page->>API: POST multipart file
+    API->>API: check type & size (400 / 413)
+    API->>MS: predict(bytes)
+    MS->>MS: decode, fix rotation, flatten transparency, resize 224x224
+    MS->>MS: TFLite inference → 15 probabilities
+    MS-->>API: top class, top-3, P(healthy)
+    API->>DB: insert prediction metadata (no image)
+    DB-->>API: id (or error → saved=false)
+    API-->>Page: verdict, prediction, top-3, info, id
+    Page-->>User: Healthy / Diseased + details
+    User->>Page: 👍 / 👎
+    Page->>API: POST /api/predictions/{id}/feedback
+    API->>DB: update feedback
+```
+
+## 3. Healthy / Diseased decision
+`P(healthy)` = sum of the probabilities of every class whose label contains "healthy";
+`P(diseased) = 1 − P(healthy)`. The verdict is the larger of the two. Separately, if the top single class has
+confidence < 0.70 the page shows a "Not sure — plant may not be supported" warning.
+
+## 4. Data model (MongoDB collection `predictions`)
+| Field | Type | Example |
+|---|---|---|
+| `_id` | ObjectId | `6760…` |
+| `created_at` | date (UTC) | `2026-12-15T10:21:04Z` |
+| `verdict` | string | `"diseased"` |
+| `verdict_confidence` | double | `0.9985` |
+| `p_diseased` | double | `0.9985` |
+| `label` | string | `"Tomato_Early_blight"` |
+| `display_name` | string | `"Tomato — Early blight"` |
+| `crop` | string | `"Tomato"` |
+| `confidence` | double | `0.998` |
+| `top3` | array of `{label, confidence}` | |
+| `low_confidence` | bool | `false` |
+| `inference_ms` | double | `8.3` |
+| `model_version` | string | `"mobilenetv2-15cls-20261215"` |
+| `image` | `{width, height, bytes, type}` | metadata only — the image is **not** stored |
+| `feedback` | null or `{correct, actual_label, at}` | `{correct: true, actual_label: null, at: …}` |
+
+Index: `created_at` descending (recent-history query).
+
+## 5. Deployment view
+| Environment | Frontend | Backend | Database |
+|---|---|---|---|
+| Local (`run.ps1`) | FastAPI `StaticFiles` serves `public/` | `uvicorn app.main:app` on 127.0.0.1:8000 | Atlas via `.env`, or none |
+| Vercel | CDN serves `public/` | Python function from `app/main.py` (Python 3.13, `requirements.txt`) | Atlas via project environment variables |

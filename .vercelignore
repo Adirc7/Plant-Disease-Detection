@@ -1,0 +1,20 @@
+# Never upload these to Vercel
+.venv/
+.venv-tf/
+.uv-cache/
+.npm-cache/
+.pytest_cache/
+.claude/
+__pycache__/
+*.pyc
+.env
+kaggle.json
+*.keras
+*.ipynb
+/disease image 1.jpeg
+/without disease image 2.jpg
+/class_names.json
+tests/
+training/
+scripts/
+docs/
