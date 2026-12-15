@@ -172,7 +172,7 @@ For an image that is not a leaf (here: a plain grey square) the answer is:
 | | |
 |---|---|
 | Type | Image classifier — **MobileNetV2** (pre-trained on ImageNet) + a new classifier layer, fine-tuned (transfer learning) |
-| Trained on | PlantVillage leaf photos, in Google Colab |
+| Trained on | PlantVillage leaf photos (15-class version, about 20,000 photos), in Google Colab — details in [How the model works](#how-the-model-works--theory-and-technical-details) |
 | Classes | **15** — bell pepper (2), potato (3), tomato (10); 3 of them are "healthy" |
 | Input | one RGB image, 224 × 224 pixels, values 0–255 (scaling is done inside the model) |
 | Output | 15 probabilities that add up to 1 |
@@ -209,6 +209,181 @@ picks one of its 15 classes, and the probabilities always add up to 100 %. Teste
 answer — usually with the "Not sure" warning. Busy field photos can also give wrong answers. To support
 **14 crops (38 classes) + "Not a leaf"**, run the Colab notebook above and copy the 3 files it produces into
 `model/` — no code changes needed (the disease information for all 38 classes is already included).
+
+---
+
+## How the model works — theory and technical details
+
+### Part 1 · The theory, step by step
+
+**1. A photo is just numbers.** The model sees a 224 × 224 photo as 224 × 224 × 3 = **150,528 numbers** — the red,
+green and blue brightness (0–255) of every pixel. Its job is to turn those numbers into 15 probabilities, one per class.
+
+**2. Convolutional neural networks (CNNs).** A *convolution* slides a small filter (for example 3 × 3 pixels) over
+the image and computes a weighted sum at every position; each filter reacts to one pattern. Stacking many
+convolution layers builds a hierarchy of patterns:
+
+| Depth in the network | What the filters typically learn to detect |
+|---|---|
+| first layers | edges, colour changes, simple textures |
+| middle layers | veins, spots, rings, yellow halos, mould-like textures |
+| last layers | whole-leaf patterns, e.g. "brown spots with target-like rings" (early blight) |
+
+After each convolution a non-linear **activation** (ReLU6 = `min(max(0, x), 6)`) lets the network combine patterns,
+and **batch normalisation** keeps the numbers in a stable range. The filter weights are not written by hand —
+they are **learned from labelled examples**.
+
+**3. Transfer learning — why we did not start from zero.** Training a CNN from scratch needs millions of images.
+Instead we started from **MobileNetV2 already trained on ImageNet** (1.28 million photos of 1,000 everyday object
+classes). Its filters already detect edges, textures and shapes, which are useful for leaves too. Then:
+1. its original 1,000-class output layer was removed,
+2. a new small **classifier head** for our 15 classes was added and trained while MobileNetV2 stayed frozen (phase 1),
+3. the last blocks of MobileNetV2 were **fine-tuned** with a small learning rate (phase 2), so its high-level
+   features adapt to leaf diseases without forgetting what they already know.
+
+**4. MobileNetV2 — a CNN designed for phones.** Its key idea is the **depthwise separable convolution**: instead of
+one big convolution that mixes space and channels at once, it does a 3 × 3 *depthwise* convolution (one filter per
+channel, spatial only) followed by a 1 × 1 *pointwise* convolution (mixes the channels). With a k × k kernel,
+C<sub>in</sub> input and C<sub>out</sub> output channels on an H × W image, the cost drops to
+
+```math
+\frac{\text{depthwise separable}}{\text{standard convolution}}
+= \frac{k^2 C_{in} H W + C_{in} C_{out} H W}{k^2 C_{in} C_{out} H W}
+= \frac{1}{C_{out}} + \frac{1}{k^2} \approx \frac{1}{9} \quad (k = 3)
+```
+
+i.e. about **8–9 times fewer multiplications**. These convolutions are packed into 17 **inverted residual blocks**:
+
+```mermaid
+flowchart LR
+    I["input<br/>C channels"] --> E["1×1 conv: EXPAND to 6×C channels<br/>+ BatchNorm + ReLU6"]
+    E --> D["3×3 DEPTHWISE conv<br/>(spatial filtering)<br/>+ BatchNorm + ReLU6"]
+    D --> P["1×1 conv: PROJECT back to C<br/>+ BatchNorm, no ReLU<br/>(linear bottleneck)"]
+    P --> A(("+"))
+    I -- "skip connection<br/>(when shapes match)" --> A
+    A --> O["output"]
+```
+
+- **Expand → filter → project:** the filtering happens in a wide space (6× more channels), while information is
+  passed between blocks in a narrow, cheap one.
+- **Linear bottleneck:** no ReLU after the projection, because ReLU in a narrow space would destroy information.
+- **Skip connection:** the block's input is added to its output, which makes deep networks much easier to train.
+
+The full network needs about **300 million multiply-adds per image** — roughly 50× less than the classic VGG-16 —
+which is why one prediction takes only ~10 ms on a server CPU.
+
+**5. From features to a decision — the classifier head.** After MobileNetV2 the photo has become a **7 × 7 grid of
+1,280 feature values** (how strongly each learned pattern appears in each region of the leaf).
+- **Global average pooling** averages each feature over the 7 × 7 grid → one vector **f** of 1,280 numbers,
+  a compact "description" of the leaf.
+- **Dropout (30 %)** — during training only — randomly switches off 30 % of these numbers, so the classifier cannot
+  depend on just a few features (this reduces over-fitting).
+- **Dense layer + softmax** computes one score z<sub>i</sub> per class and turns the scores into probabilities that
+  add up to 1:
+
+```math
+z_i = \mathbf{w}_i \cdot \mathbf{f} + b_i, \qquad p_i = \frac{e^{z_i}}{\sum_{j=1}^{15} e^{z_j}}
+```
+
+**6. How it learns — training.** For every training photo, the predicted probabilities are compared with the true
+class using the **cross-entropy loss**:
+
+```math
+L = -\log p_{\text{true class}}
+```
+
+The loss is 0 when the model gives the true class 100 %, and grows quickly when the model is confidently wrong.
+**Backpropagation** computes how much every weight contributed to the loss, and the **Adam** optimizer nudges each
+trainable weight in the direction that lowers it. This is repeated over mini-batches of photos for several
+**epochs** (full passes over the training photos). A separate **validation set**, never used for learning, is
+checked after every epoch:
+- **Early stopping** ends training when the validation loss stops improving, and restores the best weights.
+- **ReduceLROnPlateau** lowers the learning rate (× 0.3) when progress stalls.
+
+Finally the model is scored once on a **test set** it has never seen.
+
+**7. Data augmentation.** During training every photo is randomly flipped, rotated and zoomed, so the model sees
+many variations of each leaf and learns that a disease looks the same however the leaf is turned. These random
+layers do nothing when the model is used for predictions.
+
+**8. Why it cannot say "I don't know".** Softmax always gives 15 probabilities that add up to 1, so the model *must*
+choose one of its classes — this is called **closed-set classification**. That is why the app adds a leaf-photo
+check, a "Not sure" warning and (after retraining) a "Not a leaf" class — see [The AI model](#the-ai-model).
+
+### Part 2 · Technical details of the trained model
+
+The values below are read from the saved model file `plant_disease_model.keras` (Keras 3.15).
+
+```mermaid
+flowchart TB
+    IN["Input: 224 × 224 × 3 RGB, values 0–255"] --> AUG["Data augmentation (training only)<br/>RandomFlip horizontal + vertical · RandomRotation ±54° · RandomZoom ±15 %"]
+    AUG --> SC["Scaling: x / 127.5 − 1 → values −1 … 1"]
+    SC --> MB1["MobileNetV2 stem + blocks 0–13<br/>ImageNet weights, FROZEN"]
+    MB1 --> MB2["MobileNetV2 blocks 14–16 + Conv_1 (1 × 1, 1,280 filters)<br/>FINE-TUNED (BatchNorm kept frozen)"]
+    MB2 --> GAP["Global average pooling: 7 × 7 × 1,280 → 1,280"]
+    GAP --> DO["Dropout 30 % (training only)"]
+    DO --> DE["Dense 15 + softmax"]
+    DE --> OUT["15 probabilities → app verdict"]
+```
+
+**Layers and parameters**
+
+| Part | Output shape | Parameters | Trained in this project? |
+|---|---|---|---|
+| Input (RGB 0–255) | 224 × 224 × 3 | 0 | — |
+| Augmentation: RandomFlip, RandomRotation (±0.15 turn = ±54°), RandomZoom (±15 %) | 224 × 224 × 3 | 0 | active during training only |
+| Scaling `x / 127.5 − 1` | 224 × 224 × 3 | 0 | — |
+| MobileNetV2, width 1.0, ImageNet weights — 154 layers (35 Conv2D, 17 DepthwiseConv2D, 52 BatchNorm, 35 ReLU6, 10 Add, …) | 7 × 7 × 1,280 | 2,257,984 | blocks 14–16 + Conv_1 fine-tuned (1,510,720 weights); the rest frozen |
+| Global average pooling | 1,280 | 0 | — |
+| Dropout (rate 0.3) | 1,280 | 0 | active during training only |
+| Dense + softmax | 15 | 19,215 (1,280 × 15 + 15) | yes, trained from scratch |
+| **Total** | | **2,277,199** | **1,529,935 trainable during fine-tuning** |
+
+**Training recipe** — the saved model confirms the architecture, loss, optimizer, the fine-tuned layers and the
+final learning rate; the other values are the training notebook's settings.
+
+| Setting | Value |
+|---|---|
+| Data | PlantVillage, 15-class version (bell pepper, potato, tomato): about 20,000 lab photos of single leaves |
+| Split | training set (learning), validation set (early stopping, learning-rate schedule), test set (final score) |
+| Loss | sparse categorical cross-entropy |
+| Optimizer | Adam (β₁ = 0.9, β₂ = 0.999, ε = 10⁻⁷) |
+| Phase 1 — head only | MobileNetV2 frozen, learning rate 1 × 10⁻³ |
+| Phase 2 — fine-tuning | top 30 MobileNetV2 layers unfrozen except BatchNorm, learning rate 1 × 10⁻⁴, lowered to 3 × 10⁻⁵ by ReduceLROnPlateau (the value stored in the model file) |
+| Against over-fitting | data augmentation, dropout 0.3, early stopping (patience 3, best weights restored) |
+| Where | Google Colab with a GPU, TensorFlow / Keras |
+
+**Results and checks**
+
+| Check | Result |
+|---|---|
+| 15 sample photos (one per class, from PlantVillage) | 15 / 15 correct, all with ≥ 99 % confidence |
+| Original Keras model vs TensorFlow Lite version (17 photos) | same top answer on 17 / 17, probabilities differ by at most 0.013 |
+| Test-set accuracy | printed at the end of the Colab training run; this kind of model usually reaches 95–99 % on PlantVillage test photos, and much less on real field photos |
+
+**From training format to website format**
+
+| | Keras file (training) | TensorFlow Lite file (website) |
+|---|---|---|
+| File | `plant_disease_model.keras` | `model/plant_disease.tflite` |
+| Size | 22 MB = float32 weights (2.28 M × 4 bytes ≈ 9 MB) + Adam optimizer state (3.06 M values ≈ 12 MB) | **4.6 MB** = float16 weights (2.28 M × 2 bytes), no optimizer state |
+| Needs | full TensorFlow (> 1 GB) | `ai-edge-litert` interpreter (a few MB), ~10–15 ms per image on CPU |
+
+**What runs for every uploaded photo**
+1. Pillow decodes the image, applies the phone's rotation (EXIF) and turns transparent areas white.
+2. The quick leaf-photo check runs (blank / noise / no leaf colours → "Not a leaf photo", stop).
+3. The image is resized to 224 × 224 (bilinear) → a float32 array of shape (1, 224, 224, 3), values 0–255.
+4. The TFLite interpreter runs the network → 15 probabilities p₁ … p₁₅.
+5. The app picks the top-3 classes and computes the verdict:
+
+```math
+P(\text{healthy}) = \sum_{i \in \text{healthy classes}} p_i, \qquad
+P(\text{not a leaf}) = p_{\text{not-a-leaf class}} \;(0 \text{ for this model}), \qquad
+P(\text{diseased}) = 1 - P(\text{healthy}) - P(\text{not a leaf})
+```
+
+   The verdict is the largest of the three; its value is the confidence shown on the page. If the top single class
+   is below 70 %, the page adds the "Not sure" warning.
 
 ---
 
