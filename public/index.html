@@ -70,8 +70,14 @@
         <div id="result" hidden>
           <div id="verdict" class="verdict">
             <div class="verdict-label"><span id="verdict-icon" aria-hidden="true"></span><span id="verdict-text"></span></div>
-            <div class="verdict-conf"><span id="verdict-pct"></span> confidence</div>
-            <div class="bar"><div id="verdict-bar" class="bar-fill"></div></div>
+            <div class="verdict-conf" id="verdict-conf"><span id="verdict-pct"></span> confidence</div>
+            <div class="bar" id="verdict-bar-wrap"><div id="verdict-bar" class="bar-fill"></div></div>
+          </div>
+
+          <div id="not-leaf" class="notice not-leaf" hidden>
+            <p><strong id="not-leaf-msg"></strong></p>
+            <p>Please upload a close-up photo of <strong>one leaf</strong>, filling most of the picture, on a plain
+              background. This model recognises: <span id="not-leaf-crops"></span>.</p>
           </div>
 
           <div id="low-conf" class="notice" hidden>
@@ -79,6 +85,7 @@
             may be wrong. This model recognises: <span id="low-conf-crops"></span>.
           </div>
 
+          <div id="leaf-details">
           <div class="detail">
             <div class="detail-row"><span class="k">Most likely</span><span id="pred-name" class="v strong"></span></div>
             <div class="detail-row"><span class="k">Plant</span><span id="pred-crop" class="v"></span></div>
@@ -108,6 +115,7 @@
             </form>
             <p id="feedback-msg" class="muted" hidden></p>
           </div>
+          </div><!-- /leaf-details -->
 
           <p class="meta" id="meta"></p>
         </div>

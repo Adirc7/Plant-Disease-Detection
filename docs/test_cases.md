@@ -1,6 +1,6 @@
 # Test Cases — Leaf Disease Check
 
-Automated tests: `.venv\Scripts\python -m pytest -q` (108 tests + 1 optional Atlas test).
+Automated tests: `.venv\Scripts\python -m pytest -q` (148 tests + 1 optional Atlas test).
 
 ## Automated
 | ID | Requirement | Case | Input | Expected | Automated test |
@@ -29,6 +29,10 @@ Automated tests: `.venv\Scripts\python -m pytest -q` (108 tests + 1 optional Atl
 | TC-22 | FR-9/10 | DynamoDB storage (simulated AWS, moto) | save 3, feedback, stats | newest-first history, feedback stored, totals correct | `test_dynamo_repository.py` |
 | TC-23 | FR-9 | Full API flow on DynamoDB | predict → feedback → history → stats → health | saved, 👎 stored, `database_backend: dynamodb` | `test_full_api_flow_with_dynamodb` |
 | TC-24 | NFR-4 | Keyless AWS credentials | Vercel OIDC token (stubbed STS) | temporary role credentials; clear error without token | `test_oidc_token_is_exchanged_for_role_credentials`, `test_missing_oidc_token_gives_clear_error` |
+| TC-25 | FR-12 | Real leaf photos pass the leaf-photo check | 15 samples × original, browser-resized, close-up crop, darker, blurred | all 75 pass | `test_leaf_check.py::test_every_sample_leaf_photo_passes` |
+| TC-26 | FR-12 | Obvious non-leaves are rejected | flat colours, smooth gradient, random noise, checkerboard, text page | `blank` / `noise` / `no_leaf_colours` | `test_flat_colour_is_blank`, `test_smooth_gradient_is_blank`, `test_random_noise_is_rejected`, `test_checkerboard_pattern_is_rejected`, `test_text_page_has_no_leaf_colours` |
+| TC-27 | FR-12 | API answer for a non-leaf image | grey, plain green, noise, text page | 200, verdict `not_leaf`, confidence `null`, reason, nothing saved; check can be turned off | `test_not_a_leaf_photo_gets_not_leaf_answer`, `test_leaf_check_can_be_turned_off` |
+| TC-28 | FR-12 | Model `Not_a_leaf` class (retrained model) | stubbed model output; 3-way rule | verdict `not_leaf` (code `model`), not saved; largest of P(healthy) / P(diseased) / P(not a leaf) wins | `test_model_not_a_leaf_class_gives_not_leaf_answer`, `test_three_way_verdict`, `test_not_a_leaf_class_info` |
 
 ## Manual UI checks (local and on Vercel)
 | ID | Steps | Expected |
@@ -42,3 +46,4 @@ Automated tests: `.venv\Scripts\python -m pytest -q` (108 tests + 1 optional Atl
 | UI-07 | Open on a phone (≈375 px wide) | Single column, no horizontal scrolling |
 | UI-08 | Switch OS to dark mode | Dark theme, readable contrast |
 | UI-09 | Open `/docs` | Interactive API documentation |
+| UI-10 | Upload a non-leaf image (plain wall, document, screenshot of noise) | Grey "🚫 Not a leaf photo" card with the reason; no confidence, no details, no feedback buttons; not in history |

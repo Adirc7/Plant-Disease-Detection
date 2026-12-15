@@ -4,8 +4,8 @@ from fastapi.testclient import TestClient
 from app import config
 from app.repository import NullRepository
 
-from .conftest import (CLASS_NAMES, NUM_HEALTHY, jpeg_bytes, model_label, sample_bytes, transparent_png_bytes,
-                       upload)
+from .conftest import (CLASS_NAMES, NUM_HEALTHY, jpeg_bytes, model_label, noise_image, sample_bytes,
+                       spotted_leaf_image, text_page_image, to_jpeg, transparent_png_bytes, upload)
 
 
 # ---------------------------------------------------------------- system & page
@@ -54,12 +54,59 @@ def test_predict_healthy_sample(client):
 
 
 def test_low_confidence_flag_matches_threshold(client):
-    body = upload(client, jpeg_bytes(color=(128, 128, 128))).json()  # a plain grey square is not a leaf
+    body = upload(client, to_jpeg(spotted_leaf_image())).json()  # leaf-like drawing the model is unsure about
+    assert body["verdict"]["status"] in ("healthy", "diseased")
     assert body["low_confidence"] == (body["prediction"]["confidence"] < config.LOW_CONFIDENCE)
 
 
 def test_transparent_png_is_accepted(client):
-    assert upload(client, transparent_png_bytes(), "leaf.png", "image/png").status_code == 200
+    r = upload(client, transparent_png_bytes(), "leaf.png", "image/png")
+    assert r.status_code == 200
+    assert r.json()["not_leaf"]["code"] == "blank"  # fully transparent -> plain white -> not a leaf photo
+
+
+# ---------------------------------------------------------------- "not a leaf" answers
+@pytest.mark.parametrize("image_bytes,code", [
+    (jpeg_bytes(color=(128, 128, 128)), "blank"),         # plain grey square
+    (jpeg_bytes(color=(60, 140, 50)), "blank"),           # plain green square (model said "Late blight 100 %")
+    (to_jpeg(noise_image()), "noise"),                    # random noise (model said "Healthy 99.7 %")
+    (to_jpeg(text_page_image()), "no_leaf_colours"),      # a page of text
+], ids=["grey", "green", "noise", "text"])
+def test_not_a_leaf_photo_gets_not_leaf_answer(client, repo, image_bytes, code):
+    r = upload(client, image_bytes)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["verdict"] == {"status": "not_leaf", "confidence": None}
+    assert body["not_leaf"]["code"] == code and body["not_leaf"]["message"]
+    assert body["prediction"] is None and body["top3"] == [] and body["info"] is None
+    assert body["saved"] is False and body["id"] is None
+    assert repo.records == []  # not-a-leaf images are not stored
+
+
+def test_leaf_check_can_be_turned_off(client, monkeypatch):
+    monkeypatch.setattr(config, "LEAF_CHECK", False)
+    body = upload(client, jpeg_bytes(color=(128, 128, 128))).json()
+    assert body["verdict"]["status"] in ("healthy", "diseased")
+    assert body["not_leaf"] is None
+
+
+def test_model_not_a_leaf_class_gives_not_leaf_answer(client, repo, model_service, monkeypatch):
+    """A retrained model with a "Not_a_leaf" class can reject images the quick check lets through."""
+    from app.disease_info import get_info
+    from app.model_service import ClassProbability, PredictionResult
+
+    def fake_predict_image(img, meta):
+        return PredictionResult(
+            label="Not_a_leaf", info=get_info("Not_a_leaf"), confidence=0.9, p_healthy=0.06, p_not_leaf=0.9,
+            top3=[ClassProbability("Not_a_leaf", "Not a leaf / unsupported plant", 0.9)],
+            probabilities=None, image=meta, inference_ms=1.0)
+
+    monkeypatch.setattr(model_service, "predict_image", fake_predict_image)
+    body = upload(client, sample_bytes("tomato-healthy")).json()
+    assert body["verdict"] == {"status": "not_leaf", "confidence": 0.9}
+    assert body["not_leaf"]["code"] == "model"
+    assert body["prediction"]["label"] == "Not_a_leaf" and body["info"]["tips"]
+    assert body["saved"] is False and repo.records == []
 
 
 @pytest.mark.parametrize("data,name,ctype,status", [

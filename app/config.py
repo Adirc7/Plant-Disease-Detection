@@ -38,6 +38,8 @@ ALLOWED_IMAGE_FORMATS = {"JPEG", "MPO", "PNG", "WEBP", "BMP"}
 
 # Below this top-class confidence the page shows "Not sure / plant may not be supported"
 LOW_CONFIDENCE = float(os.getenv("LOW_CONFIDENCE", "0.70"))
+# Quick "is this a leaf photo?" check before the model (app/leaf_check.py). Set LEAF_CHECK=0 to turn it off.
+LEAF_CHECK = os.getenv("LEAF_CHECK", "1").strip().lower() not in ("0", "false", "no", "off")
 
 # MongoDB Atlas (optional: without MONGODB_URI the app runs and history is disabled)
 MONGODB_URI = os.getenv("MONGODB_URI", "").strip() or None

@@ -14,8 +14,9 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import aws_auth, config
+from .leaf_check import check_leaf
 from .model_service import ModelService, PredictionResult
-from .preprocessing import InvalidImageError
+from .preprocessing import InvalidImageError, load_rgb
 from .repository import DynamoRepository, MongoRepository, NullRepository, PredictionRepository
 from .schemas import (ClassesResponse, ClassItem, FeedbackRequest, FeedbackResponse, HealthResponse,
                       HistoryResponse, PredictResponse, StatsResponse)
@@ -86,7 +87,7 @@ def health(model: ModelService = Depends(get_model_service),
 
 @app.get("/api/classes", response_model=ClassesResponse, tags=["model"])
 def classes(model: ModelService = Depends(get_model_service)):
-    items = [ClassItem(label=c, display_name=i.display_name, crop=i.crop, is_healthy=i.is_healthy)
+    items = [ClassItem(label=c, display_name=i.display_name, crop=i.crop, is_healthy=i.is_healthy, is_leaf=i.is_leaf)
              for c, i in zip(model.class_names, model.infos)]
     return ClassesResponse(classes=items, crops=model.crops)
 
@@ -101,11 +102,23 @@ def predict(file: UploadFile = File(..., description="Leaf photo (JPG, PNG, WEBP
     if len(data) > config.MAX_UPLOAD_BYTES:
         raise HTTPException(413, f"Image is too large. Maximum size is {config.MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
     try:
-        result = model.predict(data)
+        img, meta = load_rgb(data)
     except InvalidImageError as exc:
         raise HTTPException(400, str(exc)) from exc
-    if result.image.format and result.image.format not in config.ALLOWED_IMAGE_FORMATS:
+    if meta.format and meta.format not in config.ALLOWED_IMAGE_FORMATS:
         raise HTTPException(400, "Unsupported image format. Please upload a JPG, PNG, WEBP or BMP image.")
+
+    # Step 1: quick "is this a leaf photo?" check (blank image, noise, no leaf colours) - see app/leaf_check.py
+    if config.LEAF_CHECK:
+        check = check_leaf(img)
+        if not check.passed:
+            log.info("Not a leaf photo (%s): %s", check.code, {k: round(v, 3) for k, v in check.metrics.items()})
+            return _not_leaf_response(check.code, check.message, model.model_version)
+
+    # Step 2: the model. A model trained with a "not a leaf" class can also reject the image here.
+    result = model.predict_image(img, meta)
+    if result.verdict == "not_leaf":
+        return _not_leaf_response("model", MODEL_NOT_LEAF_MESSAGE, model.model_version, result)
 
     low_conf = result.confidence < config.LOW_CONFIDENCE
     record = _record(result, low_conf, model.model_version, len(data), file.content_type)
@@ -117,20 +130,52 @@ def predict(file: UploadFile = File(..., description="Leaf photo (JPG, PNG, WEBP
         except Exception as exc:  # database problems must never break predictions
             log.warning("Could not save prediction: %s", exc)
 
-    info = result.info
     return {
         "id": prediction_id,
         "saved": saved,
         "verdict": {"status": result.verdict, "confidence": round(result.verdict_confidence, 4)},
-        "prediction": {"label": result.label, "display_name": info.display_name, "crop": info.crop,
-                       "disease": info.disease, "is_healthy": info.is_healthy,
-                       "confidence": round(result.confidence, 4)},
-        "top3": [{"label": c.label, "display_name": c.display_name, "confidence": round(c.confidence, 4)}
-                 for c in result.top3],
+        "prediction": _prediction(result),
+        "top3": _top3(result),
         "low_confidence": low_conf,
-        "info": {"cause": info.cause, "description": info.description, "tips": info.tips},
+        "info": _info(result),
+        "not_leaf": None,
         "inference_ms": result.inference_ms,
         "model_version": model.model_version,
+    }
+
+
+MODEL_NOT_LEAF_MESSAGE = "The model thinks this is not a leaf of a plant it knows."
+
+
+def _prediction(result: PredictionResult) -> dict:
+    info = result.info
+    return {"label": result.label, "display_name": info.display_name, "crop": info.crop,
+            "disease": info.disease, "is_healthy": info.is_healthy, "confidence": round(result.confidence, 4)}
+
+
+def _top3(result: PredictionResult) -> list[dict]:
+    return [{"label": c.label, "display_name": c.display_name, "confidence": round(c.confidence, 4)}
+            for c in result.top3]
+
+
+def _info(result: PredictionResult) -> dict:
+    return {"cause": result.info.cause, "description": result.info.description, "tips": result.info.tips}
+
+
+def _not_leaf_response(code: str, message: str, model_version: str, result: PredictionResult | None = None) -> dict:
+    """Answer for images that are not a leaf photo. These are not saved to the database."""
+    return {
+        "id": None,
+        "saved": False,
+        "verdict": {"status": "not_leaf",
+                    "confidence": round(result.verdict_confidence, 4) if result else None},
+        "prediction": _prediction(result) if result else None,
+        "top3": _top3(result) if result else [],
+        "low_confidence": False,
+        "info": _info(result) if result else None,
+        "not_leaf": {"code": code, "message": message},
+        "inference_ms": result.inference_ms if result else 0.0,
+        "model_version": model_version,
     }
 
 

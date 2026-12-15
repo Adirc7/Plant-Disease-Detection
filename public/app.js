@@ -113,17 +113,43 @@ async function analyze() {
   }
 }
 
-function renderResult(d) {
-  const healthy = d.verdict.status === "healthy";
-  $("verdict").className = `verdict ${d.verdict.status}`;
-  $("verdict-icon").textContent = healthy ? "✅" : "⚠️";
-  $("verdict-text").textContent = healthy ? "Healthy" : "Diseased";
-  $("verdict-pct").textContent = pct(d.verdict.confidence);
-  $("verdict-bar").style.width = "0";
-  requestAnimationFrame(() => { $("verdict-bar").style.width = `${d.verdict.confidence * 100}%`; });
+const VERDICTS = {
+  healthy: { icon: "✅", text: "Healthy" },
+  diseased: { icon: "⚠️", text: "Diseased" },
+  not_leaf: { icon: "🚫", text: "Not a leaf photo" },
+};
 
-  $("low-conf").hidden = !d.low_confidence;
-  $("low-conf-crops").textContent = state.crops.join(", ") || "see the list of supported plants";
+function renderResult(d) {
+  const status = d.verdict.status;
+  const v = VERDICTS[status] || { icon: "❔", text: status };
+  $("verdict").className = `verdict ${status}`;
+  $("verdict-icon").textContent = v.icon;
+  $("verdict-text").textContent = v.text;
+  const conf = d.verdict.confidence;  // null when the leaf-photo check stopped the image before the model
+  $("verdict-conf").hidden = conf == null;
+  $("verdict-bar-wrap").hidden = conf == null;
+  $("verdict-bar").style.width = "0";
+  if (conf != null) {
+    $("verdict-pct").textContent = pct(conf);
+    requestAnimationFrame(() => { $("verdict-bar").style.width = `${conf * 100}%`; });
+  }
+
+  const notLeaf = status === "not_leaf";
+  $("not-leaf").hidden = !notLeaf;
+  $("leaf-details").hidden = notLeaf;
+  $("low-conf").hidden = notLeaf || !d.low_confidence;
+  const cropList = state.crops.join(", ") || "see the list of supported plants";
+  if (notLeaf) {
+    $("not-leaf-msg").textContent = d.not_leaf.message;
+    $("not-leaf-crops").textContent = cropList;
+    state.predictionId = null;
+    $("meta").textContent = d.not_leaf.code === "model"
+      ? `Model ${d.model_version} · analysed in ${d.inference_ms} ms`
+      : "Stopped by the quick leaf-photo check, so the disease model was not run.";
+    showResultPanel();
+    return;
+  }
+  $("low-conf-crops").textContent = cropList;
 
   const p = d.prediction;
   $("pred-name").textContent = `${p.disease} (${pct(p.confidence)})`;
@@ -146,6 +172,10 @@ function renderResult(d) {
   els.feedback.querySelectorAll("button[data-correct]").forEach((b) => { b.disabled = false; b.classList.remove("selected"); });
 
   $("meta").textContent = `Model ${d.model_version} · analysed in ${d.inference_ms} ms`;
+  showResultPanel();
+}
+
+function showResultPanel() {
   showPanel("result");
   // On phones the result card is below the upload card: bring it into view.
   if (window.matchMedia("(max-width: 820px)").matches) {

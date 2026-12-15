@@ -28,10 +28,11 @@ class DiseaseInfo:
     cause: str = ""
     description: str = ""
     tips: list[str] = field(default_factory=list)
+    is_leaf: bool = True  # False for an optional "not a leaf / other" class
 
     @property
     def display_name(self) -> str:
-        return f"{self.crop} — {self.disease}"
+        return f"{self.crop} — {self.disease}" if self.is_leaf else self.disease
 
 
 def normalize(label: str) -> str:
@@ -197,7 +198,18 @@ _ENTRIES: dict[str, DiseaseInfo] = {
     "Tomato___healthy": _healthy("Tomato"),
 }
 
+# Optional extra class for models trained with non-leaf images (see training/Train_38_classes_Colab.ipynb).
+# Several spellings are accepted, e.g. "Background_without_leaves" from the augmented PlantVillage dataset.
+NOT_LEAF_INFO = DiseaseInfo(
+    crop="Other", disease="Not a leaf / unsupported plant", is_healthy=False, is_leaf=False,
+    description="This image does not look like a leaf of a plant the model knows.",
+    tips=["Take a close-up photo of one leaf, filling most of the picture.",
+          "Use a plain background and good light.",
+          "Check that the plant is in the list of supported plants."])
+NOT_LEAF_LABELS = ("Not_a_leaf", "Other", "Background_without_leaves")
+
 _BY_KEY: dict[str, DiseaseInfo] = {normalize(k): v for k, v in _ENTRIES.items()}
+_BY_KEY.update({normalize(k): NOT_LEAF_INFO for k in NOT_LEAF_LABELS})
 KNOWN_LABELS: list[str] = list(_ENTRIES)
 
 

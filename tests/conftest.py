@@ -2,9 +2,10 @@ import io
 import json
 import pathlib
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from app.disease_info import normalize
 from app.repository import InMemoryRepository
@@ -43,6 +44,39 @@ def transparent_png_bytes(size=(120, 80)) -> bytes:
     buf = io.BytesIO()
     Image.new("RGBA", size, (0, 0, 0, 0)).save(buf, format="PNG")
     return buf.getvalue()
+
+
+def to_jpeg(img: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=92)
+    return buf.getvalue()
+
+
+def noise_image(size=(400, 400), seed=0) -> Image.Image:
+    """Random coloured noise - clearly not a photo."""
+    return Image.fromarray(np.random.default_rng(seed).integers(0, 256, (*size, 3), dtype=np.uint8))
+
+
+def text_page_image() -> Image.Image:
+    """A white page with black text: has detail, but no leaf colours."""
+    img = Image.new("RGB", (400, 400), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    for y in range(20, 380, 18):
+        draw.text((20, y), "The quick brown fox jumps over the lazy dog 0123", fill=(0, 0, 0))
+    return img
+
+
+def spotted_leaf_image() -> Image.Image:
+    """Green surface with brown spots and a light photo-like texture: passes the leaf-photo check."""
+    rng = np.random.default_rng(0)
+    img = Image.new("RGB", (400, 400), (60, 140, 50))
+    draw = ImageDraw.Draw(img)
+    for _ in range(25):
+        x, y = rng.integers(20, 380, 2)
+        r = int(rng.integers(5, 18))
+        draw.ellipse([x - r, y - r, x + r, y + r], fill=(110, 70, 30))
+    texture = rng.normal(0, 8, (400, 400, 1))  # real photos are never perfectly flat
+    return Image.fromarray(np.clip(np.asarray(img, dtype=np.float64) + texture, 0, 255).astype(np.uint8))
 
 
 @pytest.fixture(scope="session")

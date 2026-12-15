@@ -41,10 +41,10 @@ and `vercel.json` (`excludeFiles` keeps tests/docs/scripts out of the function b
 
 ## C. Upgrading the model (no code changes)
 1. Open `training/Train_38_classes_Colab.ipynb` in Google Colab (File → Upload notebook), choose a T4 GPU and
-   *Run all* (~30–45 min). It downloads `leaf_model_38.zip`.
+   *Run all* (~35–50 min). It trains 38 PlantVillage classes plus a `Not_a_leaf` class and downloads `leaf_model.zip`.
 2. Copy `plant_disease.tflite`, `class_names.json` and `model_info.json` from the zip into `model/` (replace the old ones).
 3. Run the tests (`.venv\Scripts\python -m pytest -q` — they read the class list from `model/`, so no edits are needed),
-   check locally with `.\run.ps1`, then `npx vercel --prod`.
+   check locally with `.\run.ps1`, then commit and push to GitHub — Vercel redeploys automatically.
 
 To convert a new `.keras` model yourself instead: create a temporary TensorFlow environment
 (`uv venv --python 3.13 .venv-tf` → `uv pip install --python .venv-tf\Scripts\python.exe tensorflow==2.22.0 pillow ai-edge-litert==2.4.1`)
@@ -57,6 +57,7 @@ and run `.venv-tf\Scripts\python scripts\convert_to_tflite.py`.
 | History section never appears | `MONGODB_URI` not set in that environment (Production vs Preview). Redeploy after adding variables. |
 | 413 "too large" | Only possible when calling the API directly with > 4 MB; the web page resizes automatically. |
 | First request slow (~2–3 s) | Cold start of the serverless function; later requests are fast. |
+| A real leaf photo gets "Not a leaf photo" | The quick check is cautious but not perfect: take a closer photo of the leaf in good light. To turn the check off, set the environment variable `LEAF_CHECK=0` (Vercel → Settings → Environment Variables) and redeploy. |
 
 ## E. Option: Amazon DynamoDB instead of MongoDB (keyless AWS access)
 The app can store history and feedback in **Amazon DynamoDB** instead of MongoDB Atlas. Thanks to the

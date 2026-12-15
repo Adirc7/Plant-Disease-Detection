@@ -8,9 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from .disease_info import DiseaseInfo, get_info
-from .preprocessing import ImageMeta, preprocess
+from .preprocessing import ImageMeta, load_rgb, to_model_input
 
 
 @dataclass(frozen=True)
@@ -26,18 +27,28 @@ class PredictionResult:
     info: DiseaseInfo
     confidence: float          # probability of the top class
     p_healthy: float           # sum of probabilities of all "healthy" classes
+    p_not_leaf: float          # sum of probabilities of "not a leaf" classes (0 if the model has none)
     top3: list[ClassProbability]
     probabilities: np.ndarray
     image: ImageMeta
     inference_ms: float
 
     @property
+    def p_diseased(self) -> float:
+        return max(0.0, 1.0 - self.p_healthy - self.p_not_leaf)
+
+    @property
     def verdict(self) -> str:
-        return "healthy" if self.p_healthy >= 0.5 else "diseased"
+        """The largest of P(healthy), P(diseased) and P(not a leaf).
+
+        With no "not a leaf" class this is simply: healthy if P(healthy) >= 0.5."""
+        if self.p_not_leaf > max(self.p_healthy, self.p_diseased):
+            return "not_leaf"
+        return "healthy" if self.p_healthy >= self.p_diseased else "diseased"
 
     @property
     def verdict_confidence(self) -> float:
-        return max(self.p_healthy, 1.0 - self.p_healthy)
+        return {"healthy": self.p_healthy, "diseased": self.p_diseased, "not_leaf": self.p_not_leaf}[self.verdict]
 
 
 class ModelService:
@@ -59,6 +70,7 @@ class ModelService:
 
         self.infos: list[DiseaseInfo] = [get_info(c) for c in self.class_names]
         self._healthy_mask = np.array([i.is_healthy for i in self.infos])
+        self._not_leaf_mask = np.array([not i.is_leaf for i in self.infos])
 
         info = {}
         if info_path and Path(info_path).is_file():
@@ -67,7 +79,7 @@ class ModelService:
 
     @property
     def crops(self) -> list[str]:
-        return sorted({i.crop for i in self.infos})
+        return sorted({i.crop for i in self.infos if i.is_leaf})
 
     def predict_array(self, x: np.ndarray) -> np.ndarray:
         """x: float32 (1, 224, 224, 3) in 0-255 -> probabilities (num_classes,)."""
@@ -78,7 +90,11 @@ class ModelService:
         return probs.astype(np.float64)
 
     def predict(self, data: bytes) -> PredictionResult:
-        x, meta = preprocess(data)  # raises InvalidImageError for bad input
+        img, meta = load_rgb(data)  # raises InvalidImageError for bad input
+        return self.predict_image(img, meta)
+
+    def predict_image(self, img: Image.Image, meta: ImageMeta) -> PredictionResult:
+        x = to_model_input(img)
         start = time.perf_counter()
         probs = self.predict_array(x)
         elapsed_ms = (time.perf_counter() - start) * 1000
@@ -94,6 +110,7 @@ class ModelService:
             info=self.infos[top],
             confidence=float(probs[top]),
             p_healthy=float(probs[self._healthy_mask].sum()),
+            p_not_leaf=float(probs[self._not_leaf_mask].sum()),
             top3=top3,
             probabilities=probs,
             image=meta,

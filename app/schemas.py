@@ -8,8 +8,16 @@ from pydantic import BaseModel, Field
 
 
 class Verdict(BaseModel):
-    status: Literal["healthy", "diseased"]
-    confidence: float = Field(description="Probability of the verdict (0-1)")
+    status: Literal["healthy", "diseased", "not_leaf"]
+    confidence: float | None = Field(
+        description="Probability of the verdict (0-1); null when the leaf-photo check rejected the image")
+
+
+class NotLeaf(BaseModel):
+    code: Literal["blank", "noise", "no_leaf_colours", "model"] = Field(
+        description="Which check decided: the quick image check (blank/noise/no_leaf_colours) or the model's "
+                    "'not a leaf' class (model)")
+    message: str
 
 
 class ClassProb(BaseModel):
@@ -37,10 +45,11 @@ class PredictResponse(BaseModel):
     id: str | None = Field(description="Database id of this prediction (null if not saved)")
     saved: bool
     verdict: Verdict
-    prediction: Prediction
+    prediction: Prediction | None = Field(description="Most likely class (null when the image is not a leaf photo)")
     top3: list[ClassProb]
     low_confidence: bool
-    info: Info
+    info: Info | None
+    not_leaf: NotLeaf | None = Field(default=None, description="Set when verdict.status is 'not_leaf'")
     inference_ms: float
     model_version: str
 
@@ -59,6 +68,7 @@ class ClassItem(BaseModel):
     display_name: str
     crop: str
     is_healthy: bool
+    is_leaf: bool = True
 
 
 class ClassesResponse(BaseModel):

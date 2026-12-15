@@ -22,6 +22,7 @@ It is a small software-engineering project with three clearly separated parts:
 - Big **Healthy ✅ / Diseased ⚠️** verdict with confidence
 - Most likely disease, the plant, and the top-3 possibilities
 - Cause, short description and care tips for the disease
+- **"Not a leaf photo"** answer for images that clearly aren't a leaf (blank, noise, documents, …) — no fake confidence
 - "Not sure" warning when the photo does not look like a plant the model knows
 - 👍 / 👎 feedback, recent predictions and statistics (saved in the database — photos are **never** stored)
 - Works on phones, light and dark theme, interactive API documentation at `/docs`
@@ -42,6 +43,7 @@ flowchart TB
         CDN["Static file hosting<br/>serves the front-end files"]
         subgraph BE["BACK END — Python FastAPI (app/)"]
             API["API routes<br/>app/main.py"]
+            LC["Leaf-photo check<br/>app/leaf_check.py"]
             PRE["Image preprocessing<br/>app/preprocessing.py"]
             MS["Model service<br/>app/model_service.py"]
             MOD[("AI model<br/>model/plant_disease.tflite")]
@@ -58,7 +60,7 @@ flowchart TB
     FE -- "loads page (HTML/CSS/JS)" --> CDN
     FE -- "POST /api/predict (photo)<br/>GET /api/history, /api/stats<br/>POST feedback" --> API
     API -- "JSON result" --> FE
-    API --> PRE --> MS
+    API --> LC --> PRE --> MS
     MS --> MOD
     MS --> INFO
     API --> REPO
@@ -93,6 +95,8 @@ sequenceDiagram
     User->>FE: click "Analyze leaf"
     FE->>API: POST /api/predict (photo)
     API->>API: check file type and size
+    API->>API: quick check: is it a leaf photo at all?
+    Note over FE,API: not a leaf → "Not a leaf photo" + reason (model not run, nothing saved)
     API->>M: preprocess + run model
     M-->>API: 15 probabilities → disease, top-3, Healthy/Diseased
     API->>DB: save result (no photo)
@@ -108,12 +112,13 @@ sequenceDiagram
 | 1 | Front end — [`public/app.js`](public/app.js) `resizeToJpeg()` | Shrinks the photo to at most 512 px. Uploads stay small and fast (a 2.6 MB photo becomes ~65 KB) and always fit Vercel's 4.5 MB limit. |
 | 2 | Front end — `analyze()` | Sends the photo to the back end: `POST /api/predict` (multipart form). |
 | 3 | Back end — [`app/main.py`](app/main.py) `predict()` | Rejects non-images, empty/corrupt files (HTTP 400) and files over 4 MB (HTTP 413). |
-| 4 | Back end — [`app/preprocessing.py`](app/preprocessing.py) | Opens the image, fixes phone rotation, turns transparent areas white, resizes to **224 × 224** RGB. |
-| 5 | Back end — [`app/model_service.py`](app/model_service.py) | Runs the **TensorFlow Lite model** → one probability for each of the 15 classes. Picks the top class and top-3, and computes the **Healthy / Diseased** verdict. |
-| 6 | Back end — [`app/disease_info.py`](app/disease_info.py) | Adds the plant name, disease name, cause, description and care tips. |
-| 7 | Back end — [`app/repository.py`](app/repository.py) | Saves the result (not the photo) as one row in **DynamoDB**. If the database is down, the prediction still works (`"saved": false`). |
-| 8 | Back end → front end | Returns the answer as JSON (example below). |
-| 9 | Front end — `renderResult()` | Shows the verdict, confidence bars, tips and the 👍/👎 buttons; reloads history and statistics. |
+| 4 | Back end — [`app/preprocessing.py`](app/preprocessing.py) | Opens the image, fixes phone rotation, turns transparent areas white. |
+| 5 | Back end — [`app/leaf_check.py`](app/leaf_check.py) | **Is it a leaf photo at all?** Rejects blank images, random noise / patterns and images with no green, yellow or brown leaf colours. Those get a **"Not a leaf photo"** answer with the reason; the model is not run and nothing is saved. |
+| 6 | Back end — [`app/model_service.py`](app/model_service.py) | Resizes to **224 × 224**, runs the **TensorFlow Lite model** → one probability for each of the 15 classes. Picks the top class and top-3, and computes the **Healthy / Diseased** verdict. |
+| 7 | Back end — [`app/disease_info.py`](app/disease_info.py) | Adds the plant name, disease name, cause, description and care tips. |
+| 8 | Back end — [`app/repository.py`](app/repository.py) | Saves the result (not the photo) as one row in **DynamoDB**. If the database is down, the prediction still works (`"saved": false`). |
+| 9 | Back end → front end | Returns the answer as JSON (example below). |
+| 10 | Front end — `renderResult()` | Shows the verdict, confidence bars, tips and the 👍/👎 buttons (or the "Not a leaf photo" card); reloads history and statistics. |
 
 Real answer from `POST /api/predict` for the *tomato early blight* sample photo (`label` fields in `top3` left out):
 
@@ -140,7 +145,22 @@ Real answer from `POST /api/predict` for the *tomato early blight* sample photo 
     "tips": ["Remove lower infected leaves and mulch the soil.", "Stake and prune for airflow.",
              "Rotate crops; fungicide if it keeps spreading."]
   },
+  "not_leaf": null,
   "inference_ms": 8.5,
+  "model_version": "mobilenetv2-15cls-20261215"
+}
+```
+
+For an image that is not a leaf (here: a plain grey square) the answer is:
+
+```json
+{
+  "id": null, "saved": false,
+  "verdict": { "status": "not_leaf", "confidence": null },
+  "prediction": null, "top3": [], "info": null, "low_confidence": false,
+  "not_leaf": { "code": "blank",
+                "message": "This image is blank or has almost no detail (one flat colour, a smooth gradient, or very blurry)." },
+  "inference_ms": 0.0,
   "model_version": "mobilenetv2-15cls-20261215"
 }
 ```
@@ -171,11 +191,24 @@ The conversion was checked: the Lite model gives the **same top answer as the or
 - the verdict is whichever is larger, and its value is the confidence shown on the page
 - if the single most likely class is below **70 %**, the page also shows **"Not sure — this plant may not be supported"**
 
+**"This is not a leaf" — the problem and the two defences.** A classifier has no "none of these" answer: it always
+picks one of its 15 classes, and the probabilities always add up to 100 %. Tested on non-leaf images, the model said
+*Tomato — Late blight 100 %* for a plain green or blue square and *Tomato — Healthy 99.7 %* for random noise.
+1. **Quick leaf-photo check** ([`app/leaf_check.py`](app/leaf_check.py)), before the model. Three simple image
+   measurements reject images that are blank (one flat colour / no detail), random noise or a repeating pattern, or
+   have no green, yellow or brown leaf colours (documents, sky, most screenshots). It was calibrated so that every
+   test leaf photo passes (85 of 85, including resized, close-up, darker and blurred versions); it stopped 43 of 54
+   non-leaf test images. Colourful scenes (landscapes, objects) can still get through.
+2. **A "Not a leaf" class in the model** — the proper fix. The Colab notebook
+   [`training/Train_38_classes_Colab.ipynb`](training/Train_38_classes_Colab.ipynb) adds a 39th class, `Not_a_leaf`,
+   trained on ~2,000 photos of objects, animals, places and flowers (Caltech-101, Imagenette) and synthetic blank /
+   noise images. The app already understands this class: if it wins, the answer is "Not a leaf photo".
+
 **Known limitation:** the model only knows **pepper, potato and tomato** leaves photographed like PlantVillage
-(one leaf, plain background). Other plants or busy field photos can give wrong answers — that is what the
-"Not sure" warning is for. To support **14 crops (38 classes)**, run
-[`training/Train_38_classes_Colab.ipynb`](training/Train_38_classes_Colab.ipynb) in Colab and copy the 3 files it
-produces into `model/` — no code changes needed (the disease information for all 38 classes is already included).
+(one leaf, plain background). Leaves of other plants (e.g. mango) still look like leaves, so they get a disease
+answer — usually with the "Not sure" warning. Busy field photos can also give wrong answers. To support
+**14 crops (38 classes) + "Not a leaf"**, run the Colab notebook above and copy the 3 files it produces into
+`model/` — no code changes needed (the disease information for all 38 classes is already included).
 
 ---
 
@@ -200,7 +233,7 @@ no database at all (history is then hidden). The API code does not change betwee
 
 | Method | Path | Used by the front end for | Returns |
 |---|---|---|---|
-| POST | `/api/predict` | "Analyze leaf" | verdict, disease, top-3, tips, saved id |
+| POST | `/api/predict` | "Analyze leaf" | verdict (`healthy` / `diseased` / `not_leaf`), disease, top-3, tips, saved id |
 | GET | `/api/history?limit=10` | "Recent predictions" table | latest saved predictions |
 | GET | `/api/stats` | statistics boxes | totals, healthy vs diseased, feedback accuracy |
 | POST | `/api/predictions/{id}/feedback` | 👍 / 👎 buttons | `{"ok": true}` |
@@ -226,6 +259,7 @@ BACK END (Python FastAPI, runs on Vercel)
 app/
   main.py                 API routes, upload checks, picks the database
   preprocessing.py        photo → 224×224 RGB array
+  leaf_check.py           quick "is this a leaf photo?" check before the model
   model_service.py        loads the TFLite model, predicts, Healthy/Diseased verdict
   disease_info.py         names, causes, descriptions, tips (all 38 PlantVillage classes)
   repository.py           database layer: DynamoDB / MongoDB / none / in-memory (tests)
@@ -236,10 +270,10 @@ MODEL
 model/                    plant_disease.tflite + class_names.json + model_info.json (swappable)
 plant_disease_model.keras original Keras model trained in Colab
 scripts/convert_to_tflite.py   Keras → TFLite conversion with an accuracy check
-training/                 Colab notebook to train the 38-class model
+training/                 Colab notebook: 38 classes (14 crops) + "Not a leaf" class
 
 OTHER
-tests/                    108 automated tests (API, model, database, disease info)
+tests/                    148 automated tests (API, model, leaf check, database, disease info)
 docs/                     requirements, architecture, test cases, deployment guide
 scripts/aws_setup_dynamodb.sh  one-time AWS setup (table + access role)
 vercel.json, requirements.txt, .python-version   deployment settings

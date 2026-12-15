@@ -7,7 +7,8 @@ flowchart LR
     U -- "POST /api/predict (resized JPEG)<br/>GET /api/history, /api/stats<br/>POST /api/predictions/{id}/feedback" --> F
 
     subgraph F[Vercel Python Function — FastAPI app/main.py]
-        API[API layer<br/>routes, validation, errors] --> MS[ModelService<br/>app/model_service.py]
+        API[API layer<br/>routes, validation, errors] --> LC[Leaf-photo check<br/>app/leaf_check.py]
+        API --> MS[ModelService<br/>app/model_service.py]
         API --> REPO[Repository<br/>app/repository.py]
         MS --> PRE[Preprocessing<br/>app/preprocessing.py]
         MS --> INFO[Disease info<br/>app/disease_info.py]
@@ -21,7 +22,7 @@ flowchart LR
 |---|---|---|
 | Presentation | `public/index.html`, `style.css`, `app.js` | Upload, client-side resize (≤512 px), result display, feedback, history |
 | API | `app/main.py`, `app/schemas.py` | HTTP routes, input validation, error mapping, OpenAPI docs |
-| Domain | `app/model_service.py`, `app/disease_info.py`, `app/preprocessing.py` | Image → tensor, TFLite inference, Healthy/Diseased verdict, disease information |
+| Domain | `app/leaf_check.py`, `app/model_service.py`, `app/disease_info.py`, `app/preprocessing.py` | "Is this a leaf photo?" check, image → tensor, TFLite inference, Healthy / Diseased / Not-a-leaf verdict, disease information |
 | Data | `app/repository.py`, `app/aws_auth.py` | `MongoRepository` (Atlas), `DynamoRepository` (AWS, keyless OIDC credentials), `NullRepository` (no DB), `InMemoryRepository` (tests) |
 | Config | `app/config.py` | Paths, limits, environment variables |
 
@@ -46,9 +47,11 @@ sequenceDiagram
     Page->>Page: resize to max 512 px JPEG (canvas)
     User->>Page: click "Analyze leaf"
     Page->>API: POST multipart file
-    API->>API: check type & size (400 / 413)
-    API->>MS: predict(bytes)
-    MS->>MS: decode, fix rotation, flatten transparency, resize 224x224
+    API->>API: check type & size (400 / 413), decode, fix rotation, flatten transparency
+    API->>API: quick leaf-photo check (app/leaf_check.py)
+    Note over Page,API: not a leaf photo → verdict "not_leaf" + reason, model not run, nothing saved
+    API->>MS: predict_image(image)
+    MS->>MS: resize 224x224
     MS->>MS: TFLite inference → 15 probabilities
     MS-->>API: top class, top-3, P(healthy)
     API->>DB: insert prediction metadata (no image)
@@ -60,10 +63,20 @@ sequenceDiagram
     API->>DB: update feedback
 ```
 
-## 3. Healthy / Diseased decision
-`P(healthy)` = sum of the probabilities of every class whose label contains "healthy";
-`P(diseased) = 1 − P(healthy)`. The verdict is the larger of the two. Separately, if the top single class has
-confidence < 0.70 the page shows a "Not sure — plant may not be supported" warning.
+## 3. Healthy / Diseased / Not-a-leaf decision
+1. **Quick leaf-photo check** (`app/leaf_check.py`, before the model, on a 128×128 copy). The image is rejected as
+   "not a leaf photo" if it is *blank* (colour spread < 6 or almost no detail), *noise or a pattern*
+   (neighbour-pixel difference > 0.85 × overall spread) or has *no leaf colours* (< 5 % green/yellow/brown pixels).
+   Thresholds were calibrated so that all 85 test leaf photos (15 samples + 2 user photos, each also resized,
+   cropped, darkened and blurred) pass. Can be turned off with the environment variable `LEAF_CHECK=0`.
+2. **Model verdict.** `P(healthy)` = sum of the probabilities of every class whose label contains "healthy";
+   `P(not a leaf)` = probability of a `Not_a_leaf` class (0 for the current 15-class model);
+   `P(diseased)` = the rest. The verdict is the largest of the three (for the current model: healthy if
+   `P(healthy)` ≥ 0.5).
+3. Separately, if the top single class has confidence < 0.70 the page shows a
+   "Not sure — plant may not be supported" warning.
+
+"Not a leaf" answers are not saved to the database.
 
 ## 4. Data model (MongoDB collection `predictions`)
 | Field | Type | Example |

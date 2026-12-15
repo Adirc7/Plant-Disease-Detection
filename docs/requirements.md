@@ -25,6 +25,7 @@ Predictions and user feedback are stored (without the image) so the team can mea
 | FR-9 | Each prediction is saved to MongoDB (metadata only). The user can mark a result correct/incorrect and optionally choose the correct class. |
 | FR-10 | The page lists recent predictions and statistics (totals, healthy vs diseased, feedback accuracy) when the database is available. |
 | FR-11 | The API is documented automatically (OpenAPI at `/docs`). |
+| FR-12 | Images that are clearly not a leaf photo (blank or one flat colour, random noise or a repeating pattern, no green/yellow/brown leaf colours) get a **"Not a leaf photo"** answer with the reason and no confidence, and are not stored. A model trained with a `Not_a_leaf` class gives the same answer for harder cases (objects, animals, places). |
 
 ## 4. Non-functional requirements
 | ID | Category | Requirement |
@@ -40,7 +41,9 @@ Predictions and user feedback are stored (without the image) so the team can mea
 
 ## 5. Constraints & assumptions
 - The current model was trained on PlantVillage photos (single leaf, plain background) for 3 crops:
-  bell pepper, potato and tomato (15 classes). Field photos and other plants can give wrong results; FR-7 mitigates this.
-- A 38-class model (14 crops) can be trained with `training/Train_38_classes_Colab.ipynb` and dropped in (NFR-5).
+  bell pepper, potato and tomato (15 classes). Field photos and other plants can give wrong results; FR-7 and FR-12 mitigate this. Without a `Not_a_leaf`
+  class the model always picks one of its classes, even for non-leaf images, often with high confidence.
+- A 38-class model (14 crops) plus a `Not_a_leaf` class can be trained with `training/Train_38_classes_Colab.ipynb`
+  and dropped in (NFR-5).
 - Vercel Hobby plan limits: Python function bundle ≤ 500 MB, request body ≤ 4.5 MB, 2 GB memory.
 - The tool is educational and does not replace professional agricultural advice.
